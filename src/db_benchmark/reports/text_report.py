@@ -16,6 +16,7 @@ DB_NAMES = ["sqlserver", "postgresql", "mongodb", "redis"]
 
 def generate_text_report(benchmarker, report_dir: str) -> str:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    os.makedirs(report_dir, exist_ok=True)
     report_path = os.path.join(report_dir, f"benchmark_report_{timestamp}.txt")
 
     buffer = StringIO()

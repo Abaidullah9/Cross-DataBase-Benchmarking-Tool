@@ -38,6 +38,10 @@ def _generate_performance_chart(benchmarker, output_dir: str, timestamp: str) ->
         for stats in stats_list
         for db, metrics in stats.items()
     ]
+    if not rows:
+        logger.warning("No benchmark results available, skipping the overall chart")
+        return
+
     df = pd.DataFrame(rows)
     avg_times = df.groupby("Database")["Time"].mean().sort_values()
 
@@ -59,8 +63,12 @@ def _generate_performance_chart(benchmarker, output_dir: str, timestamp: str) ->
 
 
 def _generate_query_bar_chart(benchmarker, query_name: str, output_dir: str, timestamp: str) -> None:
-    stats = benchmarker.results[query_name][0]
+    stats_list = benchmarker.results.get(query_name) or []
+    stats = stats_list[0] if stats_list else {}
     databases = [db for db in DB_ORDER if db in stats]
+    if not databases:
+        logger.warning("No data for %s, skipping its chart", query_name)
+        return
     times = [stats[db]["avg"] for db in databases]
 
     plt.figure(figsize=(12, 6))
@@ -89,6 +97,10 @@ def _generate_crud_timeline_chart(benchmarker, output_dir: str, timestamp: str) 
         for stats in stats_list:
             for db, metrics in stats.items():
                 rows.append({"Operation": clean_name, "Database": db, "Time": metrics["avg"]})
+
+    if not rows:
+        logger.warning("No CRUD results available, skipping the CRUD timeline chart")
+        return
 
     df = pd.DataFrame(rows)
     pivot_df = df.pivot_table(index="Operation", columns="Database", values="Time", aggfunc="mean")
@@ -123,7 +135,12 @@ def _generate_index_comparison_charts(benchmarker, output_dir: str, timestamp: s
         indexed_stats = indexed_stats_list[0]
         non_indexed_stats = non_indexed_data[query_name][0]
 
-        databases = [db for db in DB_ORDER if db in indexed_stats]
+        databases = [
+            db for db in DB_ORDER if db in indexed_stats and db in non_indexed_stats
+        ]
+        if not databases:
+            continue
+
         df = pd.DataFrame({
             "Database": databases,
             "With Indexes": [indexed_stats[db]["avg"] for db in databases],

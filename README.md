@@ -20,13 +20,16 @@ Built for anyone who wants a repeatable, apples-to-apples answer to
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Configuration](#configuration)
+- [Running the databases with Docker](#running-the-databases-with-docker)
 - [Usage](#usage)
   - [Interactive menu](#interactive-menu)
   - [Command-line flags](#command-line-flags)
   - [Example workflows](#example-workflows)
 - [Output / reports](#output--reports)
+- [Sample output](#sample-output)
 - [Extending the tool](#extending-the-tool)
 - [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
 - [Roadmap ideas](#roadmap-ideas)
 - [License](#license)
 
@@ -60,6 +63,8 @@ numbers are actually comparable.
   - Bar charts (overall comparison, per-query, CRUD timeline, indexing
     impact) as PNG
   - A readable `.txt` report with a summary and recommendations
+- **Partial runs are supported** — if a database is unreachable, it is
+  skipped with a clear error and the remaining databases still run.
 - **Two ways to run it** — a guided interactive menu, or scriptable
   `argparse` flags for CI / automation.
 - **No hardcoded credentials** — all connection details are read from
@@ -70,7 +75,8 @@ numbers are actually comparable.
 1. **Initialize** — each database gets a `users` table/collection/keyspace
    and an `orders` table/collection/keyspace, with configurable indexes
    and a configurable number of synthetic records (default 1,000 users,
-   5 orders each).
+   5 orders each). Initialization starts from an empty dataset, so running
+   it again does not grow or duplicate the benchmark data.
 2. **Benchmark** — a chosen operation (e.g. `select`) is called once per
    database, timed with `time.perf_counter()`, repeated for N iterations,
    and reduced to min/max/avg/median/stdev per database.
@@ -87,14 +93,15 @@ calls the same method name on whichever adapter it's currently timing.
 ## Project layout
 
 ```
-db-benchmark-tool/
-├── main.py                        # Entry point — run this
+Cross-DataBase-Benchmarking-Tool/
+├── main.py                         # Entry point — run this
 ├── requirements.txt                # Python dependencies
 ├── docker-compose.yml              # Optional: spin up all 4 DBs in containers
 ├── .env.example                    # Template for your DB credentials
 ├── .gitignore
 ├── LICENSE
 ├── README.md
+├── CONTRIBUTING.md
 └── src/db_benchmark/
     ├── __init__.py
     ├── config.py                   # Reads all settings from environment vars
@@ -129,24 +136,69 @@ db-benchmark-tool/
   if `pyodbc.connect(...)` fails with a driver-not-found error.
 
 If you only care about a subset of these databases, you can still run
-the tool — connecting will fail for the ones you don't have running, and
-the benchmarker will log the error and simply skip that database for
-each operation rather than crashing.
+the tool. Connecting to the others will fail, each failure is logged
+with the underlying error, and that database is skipped for the whole
+run instead of aborting it.
 
 ## Installation
 
+These steps assume you start from the repository root in a terminal.
+
+### 1. Clone the repository
+
 ```bash
-# 1. Clone the repository
-git clone https://github.com/<your-username>/db-benchmark-tool.git
-cd db-benchmark-tool
-
-# 2. Create and activate a virtual environment
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-
-# 3. Install dependencies
-pip install -r requirements.txt
+git clone https://github.com/Abaidullah9/Cross-DataBase-Benchmarking-Tool.git
+cd Cross-DataBase-Benchmarking-Tool
 ```
+
+### 2. Create and activate a virtual environment
+
+```bash
+python -m venv .venv
+```
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+
+# Windows (PowerShell)
+.venv\Scripts\Activate.ps1
+
+# Windows (cmd.exe)
+.venv\Scripts\activate.bat
+```
+
+### 3. Install the Python dependencies
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+### 4. Create your `.env` from the template
+
+```bash
+cp .env.example .env
+```
+
+On Windows, use `copy .env.example .env` (or `Copy-Item .env.example .env`
+in PowerShell) instead. Then edit `.env` so the host, port, user, and
+password match the databases you want to benchmark — see
+[Configuration](#configuration).
+
+> Run `python main.py` from the repository root: `config.py` calls
+> `load_dotenv()`, which looks for `.env` in the current directory and
+> then walks up the parent folders.
+
+### 5. Check the install
+
+```bash
+python -m compileall -q main.py src
+python main.py --help
+```
+
+The second command prints the CLI flags; it talks to no database, so it
+also works before your database servers are ready.
 
 ## Configuration
 
@@ -161,12 +213,13 @@ Then edit `.env`:
 
 ```ini
 # --- SQL Server ---
-SQLSERVER_DRIVER={ODBC Driver 17 for SQL Server}
-SQLSERVER_HOST=localhost\SQL_INSTANCE
+SQLSERVER_DRIVER={ODBC Driver 18 for SQL Server}
+SQLSERVER_HOST=localhost
 SQLSERVER_DATABASE=benchmark_db
-SQLSERVER_TRUSTED_CONNECTION=yes
-SQLSERVER_USER=
-SQLSERVER_PASSWORD=
+SQLSERVER_TRUSTED_CONNECTION=no
+SQLSERVER_USER=sa
+SQLSERVER_PASSWORD=YourStrong!Passw0rd
+SQLSERVER_TRUST_SERVER_CERTIFICATE=yes
 
 # --- PostgreSQL ---
 POSTGRES_HOST=localhost
@@ -200,6 +253,10 @@ if you leave them out):
 > integrated authentication is used and `SQLSERVER_USER` /
 > `SQLSERVER_PASSWORD` are ignored. Set it to `no` and fill in
 > user/password for SQL authentication instead.
+>
+> **Driver 18 note:** ODBC Driver 18 encrypts by default. Against the
+> self-signed certificate used by the Docker container, keep
+> `SQLSERVER_TRUST_SERVER_CERTIFICATE=yes` (the `.env.example` default).
 
 ## Running the databases with Docker
 
@@ -236,11 +293,8 @@ Notes:
 - The SQL Server container still needs the Microsoft **ODBC Driver**
   installed on your host for `pyodbc` to connect — Docker doesn't get you
   out of that one requirement. See [Requirements](#requirements) above.
-- If you'd rather run everything (app + databases) inside containers so
-  you don't need the ODBC driver on your host either, you can extend
-  `docker-compose.yml` with a service built from a Dockerfile based on
-  `mcr.microsoft.com/mssql/server` tooling images or `debian` +
-  `msodbcsql18` — not included here to keep the base setup minimal.
+- `docker compose down -v` deletes the database volumes, so the next
+  `--init` starts completely fresh.
 
 ## Usage
 
@@ -254,7 +308,7 @@ python main.py
 
 ```
 ============================================================
-=================== DATABASE BENCHMARK TOOL ===================
+================= DATABASE BENCHMARK TOOL ==================
 ============================================================
 
 MAIN MENU:
@@ -278,7 +332,7 @@ python main.py [OPTIONS]
 
 | Flag                | Description                                    |
 |----------------------|-------------------------------------------------|
-| `--init`             | Initialize all databases with sample data        |
+| `--init`             | (Re)create the tables and seed sample data. Existing `users`/`orders` data is replaced. |
 | `--dataset-size N`   | Number of users to create when initializing (default 1000) |
 | `--all`              | Run every benchmark (SELECT, JOIN, aggregation, indexing, full CRUD) |
 | `--select`           | Run only the SELECT benchmark                    |
@@ -339,12 +393,70 @@ benchmark_reports/
 - **CSV data** — one row per database per iteration, with min/max/avg/
   median/stdev execution time. Good for further analysis in pandas,
   Excel, or a BI tool.
-- **Graphs** — bar charts comparing all four databases: an overall
+- **Graphs** — bar charts comparing the connected databases: an overall
   average, per-query breakdowns, a CRUD operation timeline, and
   indexed-vs-unindexed comparisons.
 - **Text report** — a plain-language summary: overall performance
   ranking, per-operation winners, indexing improvement percentages, and
   a recommendations section.
+
+## Sample output
+
+The excerpts below show the shape of the generated report. The numbers
+are illustrative examples, not measurements from a specific machine:
+hardware, dataset size, indexes, and server tuning all move them.
+
+### Overall performance (text report)
+
+```
+OVERALL PERFORMANCE (AVERAGE ACROSS ALL QUERIES):
+
+Database        Avg Time (s)    Min Time (s)    Max Time (s)
+------------------------------------------------------------
+redis           0.001842        0.001501        0.002913
+mongodb         0.003415        0.002950        0.004120
+postgresql      0.006207        0.005130        0.007840
+sqlserver       0.009864        0.008220        0.011950
+```
+
+| Rank | Database   | Avg time (s) | Min (s) | Max (s) |
+|-----:|------------|-------------:|--------:|--------:|
+| 1    | redis      | 0.001842     | 0.001501| 0.002913|
+| 2    | mongodb    | 0.003415     | 0.002950| 0.004120|
+| 3    | postgresql | 0.006207     | 0.005130| 0.007840|
+| 4    | sqlserver  | 0.009864     | 0.008220| 0.011950|
+
+### CRUD operations (text report)
+
+| Operation        | Database   | Avg time (s) |
+|------------------|------------|-------------:|
+| INSERT Operation | redis      | 0.000612     |
+| INSERT Operation | postgresql | 0.001874     |
+| SELECT Operation | redis      | 0.001205     |
+| SELECT Operation | postgresql | 0.004118     |
+| UPDATE Operation | mongodb    | 0.000987     |
+| DELETE Operation | sqlserver  | 0.003402     |
+
+### Indexing impact (text report)
+
+| Database   | With indexes (s) | Without indexes (s) | Improvement |
+|------------|-----------------:|--------------------:|------------:|
+| postgresql | 0.005912         | 0.009138            | 35.3%       |
+| mongodb    | 0.002744         | 0.004601            | 40.4%       |
+| redis      | 0.001331         | 0.001844            | 27.8%       |
+| sqlserver  | 0.008014         | 0.012207            | 34.3%       |
+
+### CSV export
+
+```csv
+Query,Database,Iteration,Min_Time_sec,Max_Time_sec,Avg_Time_sec,Median_Time_sec,Std_Dev_sec,Timestamp
+Simple SELECT,postgresql,1,0.005130,0.007840,0.006207,0.005950,0.000912,2026-07-03T10:15:00.123456
+Simple SELECT,mongodb,1,0.002950,0.004120,0.003415,0.003300,0.000410,2026-07-03T10:15:00.123456
+```
+
+Charts are written as PNGs into `benchmark_reports/graphs/`: an overall
+bar chart, one chart per benchmarked query, a CRUD timeline, and one
+chart per indexed/non-indexed comparison.
 
 ## Extending the tool
 
@@ -362,27 +474,44 @@ of:
    `.env.example`.
 
 No changes are needed anywhere else — the benchmarker, CLI, and report
-generators all iterate over whatever adapters are registered.
+generators all iterate over whatever adapters are registered. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for a fuller checklist.
 
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
 |---|---|
+| `Could not connect to any database` at startup | None of the four servers were reachable. Start at least one database and re-check the `.env` host/port/credentials. |
+| A database is missing from the results | It was unreachable and was skipped. Check the startup log for the `Failed to connect to <db>` line and the underlying error. |
 | `pyodbc.InterfaceError: ('IM002', ...)` | ODBC Driver for SQL Server isn't installed, or `SQLSERVER_DRIVER` in `.env` doesn't match the installed driver name exactly. |
+| `pyodbc.InterfaceError: ('28000', ...)` or a login failure | `SQLSERVER_TRUSTED_CONNECTION=no` but the user/password are wrong, or trusted auth is needed and SQL auth is disabled. |
 | `psycopg2.OperationalError: connection refused` | PostgreSQL isn't running, or `POSTGRES_HOST`/`POSTGRES_PORT` are wrong. |
 | `pymongo.errors.ServerSelectionTimeoutError` | MongoDB isn't running or isn't reachable on `MONGODB_HOST:MONGODB_PORT`. |
 | `redis.exceptions.ConnectionError` | Redis isn't running, or `REDIS_PASSWORD` is required but not set. |
-| One database is silently skipped in results | Connecting to it failed and was logged — check the console output at startup for a `Failed to connect to <db>` line. |
 | Charts look empty / report says "No benchmark results" | You ran `--report` without running any benchmarks first (or in a separate process) — combine benchmark flags and `--report` in the same command. |
+| Re-running `--init` wipes the benchmark tables | Expected: initialization drops and recreates `users`/`orders` so every run starts from the same dataset. |
+
+## Contributing
+
+Contributions are welcome — bug reports, documentation fixes, and new
+database adapters especially. The short version:
+
+1. Fork the repo and create a topic branch (`git checkout -b fix/redis-join`).
+2. Keep database-specific code inside `src/db_benchmark/adapters/`.
+3. Run `python -m compileall -q main.py src` before committing.
+4. Write a commit message that says what changed and why.
+5. Open a pull request and describe how you tested it.
+
+Full details, code style, and the adapter checklist are in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap ideas
 
 - [ ] Add SQLite / MySQL adapters for lighter local comparisons
 - [ ] Async execution option instead of threads for parallel mode
 - [ ] Export report data as JSON for programmatic consumption
-- [ ] Dockerized four-database test environment for one-command demos
+- [ ] Automated smoke tests for the adapters and report generators
 
 ## License
 
-MIT — see `LICENSE` (add one if you haven't already; GitHub can generate
-this for you when creating the repo).
+Released under the MIT License — see [LICENSE](LICENSE).

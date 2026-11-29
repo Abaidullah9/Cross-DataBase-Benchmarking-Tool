@@ -136,7 +136,12 @@ def run_from_args(benchmarker: DatabaseBenchmarker, args: argparse.Namespace) ->
         benchmarker.benchmark_crud_operations(args.iterations)
 
     if args.report:
-        generate_report(benchmarker, app_config.report_dir)
+        if benchmarker.results:
+            generate_report(benchmarker, app_config.report_dir)
+        else:
+            logger.error(
+                "No benchmark results to report - run a benchmark in the same invocation."
+            )
 
 
 def main() -> None:
@@ -145,9 +150,15 @@ def main() -> None:
     parser = build_arg_parser()
     args = parser.parse_args()
 
-    with ConnectionManager() as connections:
-        benchmarker = DatabaseBenchmarker(connections)
+    connections = ConnectionManager()
+    try:
+        connections.connect_all()
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        return
 
+    try:
+        benchmarker = DatabaseBenchmarker(connections)
         has_cli_flags = any(
             [args.init, args.all, args.select, args.join, args.aggregate, args.index, args.crud, args.report]
         )
@@ -155,3 +166,5 @@ def main() -> None:
             run_from_args(benchmarker, args)
         else:
             run_interactive(benchmarker)
+    finally:
+        connections.close_all()

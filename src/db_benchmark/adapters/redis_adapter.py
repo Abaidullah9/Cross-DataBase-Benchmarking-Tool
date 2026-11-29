@@ -68,9 +68,13 @@ class RedisAdapter(DatabaseAdapter):
 
             pipe.execute()
 
+        # Insert() uses INCR so two inserts in the same millisecond cannot
+        # overwrite each other; start it after the seeded user ids.
+        r.set("user:next_id", dataset_size)
+
     def insert(self) -> None:
         timestamp = datetime.now()
-        user_id = int(time.time() * 1000)
+        user_id = self._client.incr("user:next_id")
         self._client.hset(f"user:{user_id}", mapping={
             "name": f"New User {timestamp}",
             "email": f"newuser{timestamp}@example.com",
@@ -115,9 +119,17 @@ class RedisAdapter(DatabaseAdapter):
 
     def aggregate(self) -> None:
         r = self._client
+        averages: list[float] = []
         for product_index in range(10):
             order_keys = r.smembers(f"products:{product_index}")
             if not order_keys:
                 continue
-            total = sum(float(r.hget(key, "amount")) for key in order_keys)
-            total / len(order_keys)  # average, computed for parity with the other adapters
+            # A stale set member (deleted order) has no amount; skip it
+            # instead of crashing the whole aggregation benchmark.
+            amounts = [
+                float(amount)
+                for amount in (r.hget(key, "amount") for key in order_keys)
+                if amount is not None
+            ]
+            if amounts:
+                averages.append(sum(amounts) / len(amounts))

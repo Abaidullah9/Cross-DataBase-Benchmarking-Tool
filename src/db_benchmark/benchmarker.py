@@ -7,7 +7,7 @@ import logging
 import statistics
 import threading
 import time
-from typing import Callable, Dict, List
+from typing import Dict, List
 
 from .connections import ConnectionManager
 
@@ -28,9 +28,15 @@ class DatabaseBenchmarker:
 
     def initialize_databases(self, dataset_size: int = 1000) -> None:
         logger.info("Initializing databases with %d records...", dataset_size)
-        for name, adapter in self.connections.adapters.items():
+        for name, adapter in list(self.connections.adapters.items()):
             logger.info("Seeding %s...", name)
-            adapter.initialize_schema(dataset_size)
+            try:
+                adapter.initialize_schema(dataset_size)
+            except Exception as exc:
+                # Do not abort the whole run, but also do not benchmark a
+                # database that only has a partial dataset.
+                logger.error("Failed to seed %s, skipping it: %s", name, exc)
+                self.connections.disconnect(name)
         logger.info("Database initialization complete.")
 
     def toggle_indexes(self, enable: bool) -> None:
@@ -45,12 +51,12 @@ class DatabaseBenchmarker:
     def benchmark_query(
         self,
         query_name: str,
-        operation: Callable[[], None],
+        operation: str,
         iterations: int = 5,
         parallel: bool = False,
     ) -> Stats:
-        """Time `operation` (a zero-arg callable bound to each adapter)
-        across all databases, for `iterations` rounds."""
+        """Time one adapter operation (e.g. "select") across all databases,
+        for `iterations` rounds, and return the per-database statistics."""
         adapters = self.connections.adapters
         results: Dict[str, List[float]] = {name: [] for name in adapters}
 
@@ -66,7 +72,10 @@ class DatabaseBenchmarker:
                 return time.perf_counter() - start
             except Exception as exc:
                 logger.error("Error benchmarking %s: %s", name, exc)
-                adapter.rollback()
+                try:
+                    adapter.rollback()
+                except Exception:
+                    logger.warning("Rollback failed for %s", name)
                 return None
 
         for iteration in range(iterations):

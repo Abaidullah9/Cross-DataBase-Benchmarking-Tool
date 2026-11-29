@@ -39,8 +39,12 @@ class PostgresAdapter(DatabaseAdapter):
     def initialize_schema(self, dataset_size: int) -> None:
         try:
             with self._conn.cursor() as cursor:
+                # MongoDB and Redis already reset their data on init; do the
+                # same here so every run benchmarks an identical dataset
+                # instead of appending to whatever the last run left behind.
+                cursor.execute("DROP TABLE IF EXISTS orders, users CASCADE")
                 cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS users (
+                    CREATE TABLE users (
                         id SERIAL PRIMARY KEY,
                         name VARCHAR(100),
                         email VARCHAR(100),
@@ -50,7 +54,7 @@ class PostgresAdapter(DatabaseAdapter):
                     )
                 """)
                 cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS orders (
+                    CREATE TABLE orders (
                         id SERIAL PRIMARY KEY,
                         user_id INT,
                         amount DECIMAL(10, 2),

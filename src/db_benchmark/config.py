@@ -72,7 +72,7 @@ class RedisConfig:
     host: str = os.environ.get("REDIS_HOST", "localhost")
     port: int = int(os.environ.get("REDIS_PORT", "6379"))
     db: int = int(os.environ.get("REDIS_DB", "0"))
-    password: str = os.environ.get("REDIS_PASSWORD", "") or None
+    password: str | None = os.environ.get("REDIS_PASSWORD", "") or None
 
 
 @dataclass(frozen=True)

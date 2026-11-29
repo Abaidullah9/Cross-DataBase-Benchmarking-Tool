@@ -33,6 +33,9 @@ def save_benchmark_data(benchmarker, report_dir: str) -> None:
             for db, metrics in stats.items()
         ]
         df = pd.DataFrame(rows)
+        if df.empty:
+            logger.warning("No data collected for %s, skipping CSV export", query_name)
+            continue
         filename = f"{query_name.lower().replace(' ', '_')}_{timestamp}.csv"
         filepath = os.path.join(csv_dir, filename)
         df.to_csv(filepath, index=False, float_format="%.6f")
@@ -53,6 +56,9 @@ def save_benchmark_data(benchmarker, report_dir: str) -> None:
             for db, metrics in stats.items()
         ]
         crud_df = pd.DataFrame(crud_rows)
-        crud_filepath = os.path.join(csv_dir, f"crud_operations_{timestamp}.csv")
-        crud_df.to_csv(crud_filepath, index=False, float_format="%.6f")
-        logger.info("Saved CRUD benchmark data to %s", crud_filepath)
+        if crud_df.empty:
+            logger.warning("No CRUD data collected, skipping CRUD CSV export")
+        else:
+            crud_filepath = os.path.join(csv_dir, f"crud_operations_{timestamp}.csv")
+            crud_df.to_csv(crud_filepath, index=False, float_format="%.6f")
+            logger.info("Saved CRUD benchmark data to %s", crud_filepath)

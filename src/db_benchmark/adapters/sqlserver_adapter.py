@@ -38,8 +38,11 @@ class SqlServerAdapter(DatabaseAdapter):
     def initialize_schema(self, dataset_size: int) -> None:
         try:
             with self._conn.cursor() as cursor:
+                # Drop in foreign-key order so a re-run starts from the same
+                # empty dataset as the other adapters.
+                cursor.execute("IF OBJECT_ID('orders', 'U') IS NOT NULL DROP TABLE orders")
+                cursor.execute("IF OBJECT_ID('users', 'U') IS NOT NULL DROP TABLE users")
                 cursor.execute("""
-                    IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='users' AND xtype='U')
                     CREATE TABLE users (
                         id INT IDENTITY(1,1) PRIMARY KEY,
                         name NVARCHAR(100),
@@ -50,7 +53,6 @@ class SqlServerAdapter(DatabaseAdapter):
                     )
                 """)
                 cursor.execute("""
-                    IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='orders' AND xtype='U')
                     CREATE TABLE orders (
                         id INT IDENTITY(1,1) PRIMARY KEY,
                         user_id INT,
