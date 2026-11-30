@@ -501,9 +501,9 @@ sqlserver       0.009864        0.008220        0.011950
 ### CSV export
 
 ```csv
-Query,Database,Iteration,Min_Time_sec,Max_Time_sec,Avg_Time_sec,Median_Time_sec,Std_Dev_sec,Timestamp
-Simple SELECT,postgresql,1,0.005130,0.007840,0.006207,0.005950,0.000912,2026-07-03T10:15:00.123456
-Simple SELECT,mongodb,1,0.002950,0.004120,0.003415,0.003300,0.000410,2026-07-03T10:15:00.123456
+Query,Database,Min_Time_sec,Max_Time_sec,Avg_Time_sec,Median_Time_sec,Std_Dev_sec,Timestamp
+Simple SELECT,postgresql,0.005130,0.007840,0.006207,0.005950,0.000912,2026-07-03T10:15:00
+Simple SELECT,mongodb,0.002950,0.004120,0.003415,0.003300,0.000410,2026-07-03T10:15:00
 ```
 
 Charts are written as PNGs into `benchmark_reports/graphs/`: an overall
