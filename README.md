@@ -23,6 +23,7 @@ Built for anyone who wants a repeatable, apples-to-apples answer to
 - [Running the databases with Docker](#running-the-databases-with-docker)
 - [Usage](#usage)
   - [Interactive menu](#interactive-menu)
+  - [Web dashboard](#web-dashboard)
   - [Command-line flags](#command-line-flags)
   - [Example workflows](#example-workflows)
 - [Output / reports](#output--reports)
@@ -65,8 +66,12 @@ numbers are actually comparable.
   - A readable `.txt` report with a summary and recommendations
 - **Partial runs are supported** — if a database is unreachable, it is
   skipped with a clear error and the remaining databases still run.
-- **Two ways to run it** — a guided interactive menu, or scriptable
-  `argparse` flags for CI / automation.
+- **Three ways to run it** — a guided interactive menu, scriptable
+  `argparse` flags for CI / automation, or a local browser dashboard
+  with live progress and per-database timing lanes.
+- **Dashboard included** — `--serve` starts a zero-dependency local web
+  UI (standard-library HTTP server, no CDN, no build step) for seeding,
+  running workloads, and browsing generated reports.
 - **No hardcoded credentials** — all connection details are read from
   environment variables via `.env`, so the repo is safe to make public.
 
@@ -102,12 +107,17 @@ Cross-DataBase-Benchmarking-Tool/
 ├── LICENSE
 ├── README.md
 ├── CONTRIBUTING.md
+├── web/                            # Dashboard frontend (HTML/CSS/JS, no build)
+│   ├── index.html
+│   ├── styles.css
+│   └── app.js
 └── src/db_benchmark/
     ├── __init__.py
     ├── config.py                   # Reads all settings from environment vars
     ├── connections.py              # Opens/closes every adapter as a group
     ├── benchmarker.py              # Core timing engine + statistics
     ├── cli.py                      # Interactive menu + argparse CLI
+    ├── webapp.py                   # Local JSON API + static file server
     ├── adapters/                   # One adapter per database, common interface
     │   ├── base.py                 # Abstract base class every adapter implements
     │   ├── sqlserver_adapter.py    # pyodbc
@@ -322,6 +332,41 @@ MAIN MENU:
 Typical first-time flow: **1** (initialize) → **2** (run all benchmarks)
 → **4** (generate reports) → **5** (exit).
 
+### Web dashboard
+
+Prefer a browser? Start the included local dashboard instead of the
+menu:
+
+```bash
+python main.py --serve
+```
+
+It opens `http://127.0.0.1:8000/` and uses the same adapters, dataset,
+and report pipeline as the CLI. From the dashboard you can:
+
+- See every engine's connection state, including the underlying error
+  when one is unreachable.
+- Seed all connected engines with the same dataset.
+- Pick SELECT, JOIN, aggregation, indexing-impact, and CRUD workloads,
+  then watch progress in the live activity log.
+- Compare per-engine timings as lanes and indexed-vs-unindexed bars.
+- Open generated CSV, PNG, and text reports directly from the page.
+
+The server binds to loopback by default and makes no external requests.
+Useful flags:
+
+```bash
+python main.py --serve --port 9000          # different port
+python main.py --serve --host 0.0.0.0       # expose on your LAN (be careful)
+python main.py --serve --no-browser         # do not open a browser tab
+```
+
+If none of the databases are reachable, the server stays up and shows
+the failure for each engine so you can start a database and press
+**Reconnect**. Opening `web/index.html` directly (without the server)
+shows a clearly labelled preview with sample data; it cannot run real
+benchmarks.
+
 ### Command-line flags
 
 For scripting or CI, skip the menu entirely with flags:
@@ -342,6 +387,10 @@ python main.py [OPTIONS]
 | `--crud`             | Run the full CRUD operation suite (insert/select/update/delete + parallel) |
 | `--iterations N`     | Number of timed iterations per benchmark (default 5) |
 | `--report`           | Generate CSV, chart, and text reports from whatever ran this session |
+| `--serve`            | Start the local web dashboard (see above) |
+| `--host HOST`        | Dashboard bind address (default `127.0.0.1`) |
+| `--port PORT`        | Dashboard port (default `8000`) |
+| `--no-browser`       | Do not open a browser when `--serve` starts |
 
 Any combination of flags is allowed — e.g. `--select --join --report`
 runs two benchmarks and then generates reports for them.
@@ -360,6 +409,9 @@ python main.py --index --iterations 5 --report
 
 # Quick CRUD-only check with report
 python main.py --crud --iterations 3 --report
+
+# Seed and benchmark from the local dashboard instead
+python main.py --serve
 ```
 
 Note: `--init`, benchmarks, and `--report` can all be combined in a
@@ -390,9 +442,9 @@ benchmark_reports/
 └── benchmark_report_20260703_101500.txt
 ```
 
-- **CSV data** — one row per database per iteration, with min/max/avg/
-  median/stdev execution time. Good for further analysis in pandas,
-  Excel, or a BI tool.
+- **CSV data** — one row per database for each workload, with min/max/
+  avg/median/stdev execution time across the timed iterations. Good for
+  further analysis in pandas, Excel, or a BI tool.
 - **Graphs** — bar charts comparing the connected databases: an overall
   average, per-query breakdowns, a CRUD operation timeline, and
   indexed-vs-unindexed comparisons.

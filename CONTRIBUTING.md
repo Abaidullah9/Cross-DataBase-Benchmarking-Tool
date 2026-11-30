@@ -46,6 +46,9 @@ python main.py --help
 
 # 3. A small end-to-end run against at least one database
 python main.py --init --dataset-size 100 --select --crud --report
+
+# 4. The dashboard starts and serves its assets
+python main.py --serve --no-browser --port 8000
 ```
 
 Then check that:
@@ -53,7 +56,10 @@ Then check that:
 - `benchmark_reports/` contains the text report, CSVs, and PNG charts;
 - the report only lists databases you actually connected to;
 - an unreachable database is skipped with a logged error, not a crash;
-- running `--init` twice produces the same dataset size (no duplicates).
+- running `--init` twice produces the same dataset size (no duplicates);
+- the dashboard loads `styles.css` and `app.js`, reports connection
+  failures without crashing, and streams job progress while a run is
+  active.
 
 ## Code conventions
 
@@ -68,6 +74,9 @@ Then check that:
   report generators must stay adapter-agnostic.
 - Never commit `.env`, credentials, generated `benchmark_reports/`, or
   virtual environments — `.gitignore` already covers them.
+- The dashboard in `web/` is plain HTML/CSS/JS with no build step and no
+  CDN dependencies; keep it that way. Run `node --check web/app.js` and
+  keep the JSON shapes in `webapp.py` and `web/app.js` in sync.
 
 ## Adding a database adapter
 

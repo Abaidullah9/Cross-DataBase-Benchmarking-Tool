@@ -4,15 +4,39 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from datetime import datetime
 
-import matplotlib.pyplot as plt
-import pandas as pd
+import matplotlib
+
+# Use a non-interactive backend so reports also work on headless machines
+# (servers, CI, the web dashboard) without a display or GUI toolkit.
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt  # noqa: E402  (must follow matplotlib.use)
+import pandas as pd  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
 DB_ORDER = ["sqlserver", "postgresql", "mongodb", "redis"]
 COLORS = ["#4C72B0", "#DD8452", "#55A868", "#C44E52"]
+DPI = 200
+
+
+def _ordered_databases(names) -> list[str]:
+    """Keep the familiar database order, then append any custom adapters."""
+    names = list(names)
+    known = [db for db in DB_ORDER if db in names]
+    return known + [db for db in names if db not in DB_ORDER]
+
+
+def _colors(count: int) -> list[str]:
+    return [COLORS[i % len(COLORS)] for i in range(count)]
+
+
+def _slug(name: str) -> str:
+    """Turn a query name into a safe file name component."""
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "query"
 
 
 def generate_visual_reports(benchmarker, report_dir: str) -> None:
@@ -46,7 +70,7 @@ def _generate_performance_chart(benchmarker, output_dir: str, timestamp: str) ->
     avg_times = df.groupby("Database")["Time"].mean().sort_values()
 
     plt.figure(figsize=(14, 7))
-    avg_times.plot(kind="bar", color=COLORS)
+    avg_times.plot(kind="bar", color=_colors(len(avg_times)))
     plt.title("Overall Database Performance Comparison\n(Average Across All Queries)", pad=15, fontsize=14)
     plt.ylabel("Average Execution Time (seconds)", fontsize=12)
     plt.xlabel("Database", fontsize=12)
@@ -57,7 +81,7 @@ def _generate_performance_chart(benchmarker, output_dir: str, timestamp: str) ->
     plt.tight_layout()
 
     filepath = os.path.join(output_dir, f"overall_performance_{timestamp}.png")
-    plt.savefig(filepath, dpi=300, bbox_inches="tight")
+    plt.savefig(filepath, dpi=DPI, bbox_inches="tight")
     plt.close()
     logger.info("Generated overall performance chart at %s", filepath)
 
@@ -65,14 +89,14 @@ def _generate_performance_chart(benchmarker, output_dir: str, timestamp: str) ->
 def _generate_query_bar_chart(benchmarker, query_name: str, output_dir: str, timestamp: str) -> None:
     stats_list = benchmarker.results.get(query_name) or []
     stats = stats_list[0] if stats_list else {}
-    databases = [db for db in DB_ORDER if db in stats]
+    databases = _ordered_databases(stats)
     if not databases:
         logger.warning("No data for %s, skipping its chart", query_name)
         return
     times = [stats[db]["avg"] for db in databases]
 
     plt.figure(figsize=(12, 6))
-    bars = plt.bar(databases, times, color=COLORS[: len(databases)])
+    bars = plt.bar(databases, times, color=_colors(len(databases)))
     for bar in bars:
         height = bar.get_height()
         plt.text(bar.get_x() + bar.get_width() / 2.0, height, f"{height:.4f}", ha="center", va="bottom", fontsize=10)
@@ -83,9 +107,9 @@ def _generate_query_bar_chart(benchmarker, query_name: str, output_dir: str, tim
     plt.grid(axis="y", linestyle="--", alpha=0.7)
     plt.tight_layout()
 
-    filename = f"{query_name.lower().replace(' ', '_')}_{timestamp}.png"
+    filename = f"{_slug(query_name)}_{timestamp}.png"
     filepath = os.path.join(output_dir, filename)
-    plt.savefig(filepath, dpi=300, bbox_inches="tight")
+    plt.savefig(filepath, dpi=DPI, bbox_inches="tight")
     plt.close()
     logger.info("Generated query chart at %s", filepath)
 
@@ -104,9 +128,15 @@ def _generate_crud_timeline_chart(benchmarker, output_dir: str, timestamp: str) 
 
     df = pd.DataFrame(rows)
     pivot_df = df.pivot_table(index="Operation", columns="Database", values="Time", aggfunc="mean")
-    pivot_df = pivot_df[[db for db in DB_ORDER if db in pivot_df.columns]]
+    columns = _ordered_databases(pivot_df.columns)
+    pivot_df = pivot_df[columns]
+    if pivot_df.empty:
+        logger.warning("No CRUD results available, skipping the CRUD timeline chart")
+        return
 
-    pivot_df.plot(kind="bar", rot=45, figsize=(18, 8), width=0.8, color=COLORS[: len(pivot_df.columns)])
+    pivot_df.plot(
+        kind="bar", rot=45, figsize=(18, 8), width=0.8, color=_colors(len(pivot_df.columns))
+    )
     plt.title("CRUD Operation Performance Timeline", pad=20, fontsize=14)
     plt.ylabel("Execution Time (seconds)", fontsize=12)
     plt.xlabel("Operation Type", fontsize=12)
@@ -115,7 +145,7 @@ def _generate_crud_timeline_chart(benchmarker, output_dir: str, timestamp: str) 
     plt.tight_layout()
 
     filepath = os.path.join(output_dir, f"crud_timeline_{timestamp}.png")
-    plt.savefig(filepath, dpi=300, bbox_inches="tight")
+    plt.savefig(filepath, dpi=DPI, bbox_inches="tight")
     plt.close()
     logger.info("Generated CRUD timeline chart at %s", filepath)
 
@@ -123,20 +153,21 @@ def _generate_crud_timeline_chart(benchmarker, output_dir: str, timestamp: str) 
 def _generate_index_comparison_charts(benchmarker, output_dir: str, timestamp: str) -> None:
     indexed_data, non_indexed_data = {}, {}
     for query_name, stats_list in benchmarker.results.items():
+        if not stats_list:
+            continue
         if "(With Indexes)" in query_name:
-            indexed_data[query_name.replace(" (With Indexes)", "")] = stats_list
+            indexed_data[query_name.replace(" (With Indexes)", "")] = stats_list[0]
         elif "(Without Indexes)" in query_name:
-            non_indexed_data[query_name.replace(" (Without Indexes)", "")] = stats_list
+            non_indexed_data[query_name.replace(" (Without Indexes)", "")] = stats_list[0]
 
-    for query_name, indexed_stats_list in indexed_data.items():
-        if query_name not in non_indexed_data:
+    for query_name, indexed_stats in indexed_data.items():
+        non_indexed_stats = non_indexed_data.get(query_name)
+        if not non_indexed_stats:
             continue
 
-        indexed_stats = indexed_stats_list[0]
-        non_indexed_stats = non_indexed_data[query_name][0]
-
         databases = [
-            db for db in DB_ORDER if db in indexed_stats and db in non_indexed_stats
+            db for db in _ordered_databases(indexed_stats)
+            if db in non_indexed_stats
         ]
         if not databases:
             continue
@@ -161,8 +192,8 @@ def _generate_index_comparison_charts(benchmarker, output_dir: str, timestamp: s
             )
         plt.tight_layout()
 
-        filename = f"index_impact_{query_name.lower().replace(' ', '_')}_{timestamp}.png"
+        filename = f"index_impact_{_slug(query_name)}_{timestamp}.png"
         filepath = os.path.join(output_dir, filename)
-        plt.savefig(filepath, dpi=300, bbox_inches="tight")
+        plt.savefig(filepath, dpi=DPI, bbox_inches="tight")
         plt.close()
         logger.info("Generated index impact chart at %s", filepath)

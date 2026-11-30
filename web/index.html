@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Local dashboard for the Cross-Database Benchmarking Tool: seed, run, and compare SQL Server, PostgreSQL, MongoDB, and Redis.">
+  <title>Cross-DB Benchmark · Timing Board</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Cross-DB Benchmark home">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="brand-copy">
+          <span class="brand-title">Cross-DB Benchmark</span>
+          <span class="brand-sub">Measurement console · local only</span>
+        </span>
+      </a>
+      <div class="topbar-actions">
+        <span id="conn-badge" class="status-badge is-wait"><span class="dot"></span><span id="conn-badge-text">CHECKING</span></span>
+        <button type="button" id="reconnect-btn" class="btn btn-quiet">Reconnect</button>
+      </div>
+    </header>
+
+    <section class="hero">
+      <p class="eyebrow"><span class="eyebrow-rule" aria-hidden="true"></span>Local benchmark console / 01</p>
+      <h1>Same workload.<br><span class="accent">Four engines.</span><br><span class="dim">One stopwatch.</span></h1>
+      <div class="hero-foot">
+        <p class="lede">Seed SQL Server, PostgreSQL, MongoDB, and Redis with identical users and orders, then time the same reads, joins, and writes against each engine. Every number is measured on this machine.</p>
+        <p class="hero-note">No cloud calls.<br>No synthetic averages.</p>
+      </div>
+    </section>
+
+    <section class="readouts" aria-label="Run summary">
+      <div class="readout">
+        <span class="readout-label">Engines online</span>
+        <span class="readout-value" id="engine-count">0 / 4</span>
+      </div>
+      <div class="readout">
+        <span class="readout-label">Workloads selected</span>
+        <span class="readout-value" id="workload-count">4</span>
+      </div>
+      <div class="readout">
+        <span class="readout-label">Last run</span>
+        <span class="readout-value" id="last-run">—</span>
+      </div>
+      <div class="readout">
+        <span class="readout-label">Current leader</span>
+        <span class="readout-value is-text" id="leader-name">—</span>
+      </div>
+    </section>
+
+    <main class="layout">
+      <aside class="rack" aria-label="Benchmark controls">
+        <section class="rack-section">
+          <div class="rack-head">
+            <span class="section-no">01</span>
+            <h2>Connections</h2>
+            <span class="rack-extra" id="conn-count">—</span>
+          </div>
+          <div id="db-list" class="db-list" aria-live="polite">
+            <p class="placeholder">Probing database servers…</p>
+          </div>
+          <p class="note" id="conn-note">Checking each engine…</p>
+        </section>
+
+        <section class="rack-section">
+          <div class="rack-head">
+            <span class="section-no">02</span>
+            <h2>Load</h2>
+          </div>
+          <div class="field-row">
+            <label class="field" for="dataset-size">
+              <span class="field-label">Users per engine</span>
+              <input id="dataset-size" type="number" min="1" max="200000" step="100" value="1000" inputmode="numeric">
+            </label>
+            <label class="field" for="iterations">
+              <span class="field-label">Iterations</span>
+              <input id="iterations" type="number" min="1" max="50" step="1" value="5" inputmode="numeric">
+            </label>
+          </div>
+          <p class="note">Orders are five per user by default. Seeding resets each engine to the same dataset.</p>
+        </section>
+
+        <section class="rack-section">
+          <div class="rack-head">
+            <span class="section-no">03</span>
+            <h2>Workloads</h2>
+          </div>
+          <div id="workload-list" class="workload-list">
+            <label class="workload">
+              <input type="checkbox" name="workload" value="select" checked>
+              <span class="workload-body"><span class="workload-name">SELECT</span><span class="workload-desc">age &gt; 25 · 100 rows</span></span>
+              <span class="workload-key">S</span>
+            </label>
+            <label class="workload">
+              <input type="checkbox" name="workload" value="join" checked>
+              <span class="workload-body"><span class="workload-name">JOIN</span><span class="workload-desc">users ⋈ orders · 100 rows</span></span>
+              <span class="workload-key">J</span>
+            </label>
+            <label class="workload">
+              <input type="checkbox" name="workload" value="aggregate" checked>
+              <span class="workload-body"><span class="workload-name">AGGREGATE</span><span class="workload-desc">group orders by product</span></span>
+              <span class="workload-key">A</span>
+            </label>
+            <label class="workload">
+              <input type="checkbox" name="workload" value="index" checked>
+              <span class="workload-body"><span class="workload-name">INDEX IMPACT</span><span class="workload-desc">same SELECT, indexes on / off</span></span>
+              <span class="workload-key">I</span>
+            </label>
+            <label class="workload">
+              <input type="checkbox" name="workload" value="crud">
+              <span class="workload-body"><span class="workload-name">CRUD SUITE</span><span class="workload-desc">insert · update · delete · parallel</span></span>
+              <span class="workload-key">C</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="rack-section rack-actions">
+          <button type="button" id="run-btn" class="btn btn-primary">Run benchmarks</button>
+          <div class="action-row">
+            <button type="button" id="seed-btn" class="btn btn-outline">Seed databases</button>
+            <button type="button" id="report-btn" class="btn btn-ghost">Generate reports</button>
+          </div>
+          <p class="note is-warn">Seeding drops and recreates the benchmark tables in every connected database.</p>
+        </section>
+      </aside>
+
+      <div class="workbench">
+        <section class="panel" aria-labelledby="activity-title">
+          <header class="panel-head">
+            <div class="panel-title">
+              <span class="section-no">Run log</span>
+              <h2 id="activity-title">Activity</h2>
+            </div>
+            <div class="panel-status">
+              <span id="job-state" class="state-chip is-idle">IDLE</span>
+              <span id="job-elapsed" class="elapsed"></span>
+            </div>
+          </header>
+          <p id="job-message" class="job-message">Ready. Seed the databases, then run a workload.</p>
+          <pre id="job-log" class="console" aria-live="polite"></pre>
+        </section>
+
+        <section class="panel board" aria-labelledby="board-title">
+          <header class="panel-head">
+            <div class="panel-title">
+              <span class="section-no">Timings</span>
+              <h2 id="board-title">Timing board</h2>
+            </div>
+            <div class="panel-status">
+              <span id="results-meta" class="meta"></span>
+              <button type="button" id="clear-btn" class="link-btn">Clear</button>
+            </div>
+          </header>
+
+          <div class="tabs" role="tablist" aria-label="Result views">
+            <button type="button" class="tab is-active" id="tab-queries" role="tab" aria-selected="true" aria-controls="query-panel">Queries</button>
+            <button type="button" class="tab" id="tab-crud" role="tab" aria-selected="false" aria-controls="crud-panel">CRUD suite</button>
+          </div>
+
+          <div id="results-empty" class="empty-board">
+            <span class="empty-mark" aria-hidden="true">▁▂▃▅▂▁</span>
+            <p>No timings on the board yet.</p>
+            <p class="empty-sub">Seed the engines, pick your workloads, and press <strong>Run benchmarks</strong>.</p>
+          </div>
+
+          <div id="results-body" class="results-body hidden">
+            <div id="query-panel" role="tabpanel" aria-labelledby="tab-queries" class="result-panel"></div>
+            <div id="crud-panel" role="tabpanel" aria-labelledby="tab-crud" class="result-panel hidden"></div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="files-title">
+          <header class="panel-head">
+            <div class="panel-title">
+              <span class="section-no">Exports</span>
+              <h2 id="files-title">Report files</h2>
+            </div>
+            <span id="report-dir" class="meta"></span>
+          </header>
+          <div id="files-list" class="files-list">
+            <p class="placeholder">Run <strong>Generate reports</strong> to collect CSVs, PNG charts, and a text summary here.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <span>Cross-DB Benchmark · MIT</span>
+      <span id="footer-note">Runs locally. Nothing is uploaded.</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>

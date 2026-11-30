@@ -14,6 +14,18 @@ logger = logging.getLogger(__name__)
 DB_NAMES = ["sqlserver", "postgresql", "mongodb", "redis"]
 
 
+def _database_names(benchmarker) -> list[str]:
+    """Every database that produced a measurement, known ones first."""
+    seen: list[str] = []
+    for stats_list in list(benchmarker.results.values()) + list(benchmarker.crud_results.values()):
+        for stats in stats_list:
+            for db in stats:
+                if db not in seen:
+                    seen.append(db)
+    known = [db for db in DB_NAMES if db in seen]
+    return known + [db for db in seen if db not in DB_NAMES]
+
+
 def generate_text_report(benchmarker, report_dir: str) -> str:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     os.makedirs(report_dir, exist_ok=True)
@@ -27,7 +39,7 @@ def generate_text_report(benchmarker, report_dir: str) -> str:
     _write_indexing_analysis(benchmarker, buffer)
     _write_recommendations(benchmarker, buffer)
 
-    with open(report_path, "w") as f:
+    with open(report_path, "w", encoding="utf-8") as f:
         f.write(buffer.getvalue())
 
     logger.info("Generated comprehensive text report at %s", report_path)
@@ -36,7 +48,7 @@ def generate_text_report(benchmarker, report_dir: str) -> str:
 
 def _write_header(f: StringIO) -> None:
     f.write("=" * 80 + "\n")
-    f.write("DATABASE BENCHMARK REPORT\n".center(80) + "\n")
+    f.write("DATABASE BENCHMARK REPORT".center(80) + "\n")
     f.write(f"Generated: {datetime.now()}\n")
     f.write("=" * 80 + "\n\n")
 
@@ -46,7 +58,7 @@ def _write_overall_performance(benchmarker, f: StringIO) -> None:
     f.write("-" * 80 + "\n")
 
     db_stats = {}
-    for db in DB_NAMES:
+    for db in _database_names(benchmarker):
         times = [
             stat[db]["avg"]
             for query_stats in benchmarker.results.values()
@@ -92,14 +104,18 @@ def _write_indexing_analysis(benchmarker, f: StringIO) -> None:
         if non_indexed_name not in benchmarker.results:
             continue
 
-        indexed_stats = benchmarker.results[query][0]
-        non_indexed_stats = benchmarker.results[non_indexed_name][0]
+        indexed_list = benchmarker.results[query]
+        non_indexed_list = benchmarker.results[non_indexed_name]
+        if not indexed_list or not non_indexed_list:
+            continue
+        indexed_stats = indexed_list[0]
+        non_indexed_stats = non_indexed_list[0]
 
         f.write(f"\n{base_name}:\n")
         f.write(f"{'Database':<15} {'With Indexes':<15} {'Without Indexes':<15} {'Improvement':<15}\n")
         f.write("-" * 60 + "\n")
-        for db in indexed_stats:
-            if db not in non_indexed_stats:
+        for db in _database_names(benchmarker):
+            if db not in indexed_stats or db not in non_indexed_stats:
                 continue
             indexed_time = indexed_stats[db]["avg"]
             non_indexed_time = non_indexed_stats[db]["avg"]
@@ -113,7 +129,7 @@ def _write_recommendations(benchmarker, f: StringIO) -> None:
     f.write("-" * 80 + "\n")
 
     db_stats = {}
-    for db in DB_NAMES:
+    for db in _database_names(benchmarker):
         times = [
             stat[db]["avg"]
             for query_stats in benchmarker.results.values()
@@ -145,8 +161,12 @@ def _write_recommendations(benchmarker, f: StringIO) -> None:
         if non_indexed_name not in benchmarker.results:
             continue
 
-        indexed_stats = benchmarker.results[query][0]
-        non_indexed_stats = benchmarker.results[non_indexed_name][0]
+        indexed_list = benchmarker.results[query]
+        non_indexed_list = benchmarker.results[non_indexed_name]
+        if not indexed_list or not non_indexed_list:
+            continue
+        indexed_stats = indexed_list[0]
+        non_indexed_stats = non_indexed_list[0]
         improvements = [
             ((non_indexed_stats[db]["avg"] - indexed_stats[db]["avg"]) / non_indexed_stats[db]["avg"]) * 100
             for db in indexed_stats

@@ -26,18 +26,32 @@ class DatabaseBenchmarker:
 
     # -- setup -----------------------------------------------------------
 
-    def initialize_databases(self, dataset_size: int = 1000) -> None:
+    def initialize_databases(self, dataset_size: int = 1000) -> list[str]:
+        if dataset_size < 1:
+            raise ValueError("dataset_size must be at least 1")
+
         logger.info("Initializing databases with %d records...", dataset_size)
+        seeded: list[str] = []
         for name, adapter in list(self.connections.adapters.items()):
             logger.info("Seeding %s...", name)
             try:
                 adapter.initialize_schema(dataset_size)
+                seeded.append(name)
             except Exception as exc:
                 # Do not abort the whole run, but also do not benchmark a
                 # database that only has a partial dataset.
                 logger.error("Failed to seed %s, skipping it: %s", name, exc)
                 self.connections.disconnect(name)
+
+        # Timings recorded against the previous dataset are no longer valid.
+        self.reset_results()
         logger.info("Database initialization complete.")
+        return seeded
+
+    def reset_results(self) -> None:
+        """Forget the results of previous runs (e.g. after reseeding)."""
+        self.results.clear()
+        self.crud_results.clear()
 
     def toggle_indexes(self, enable: bool) -> None:
         for adapter in self.connections.adapters.values():
@@ -57,15 +71,20 @@ class DatabaseBenchmarker:
     ) -> Stats:
         """Time one adapter operation (e.g. "select") across all databases,
         for `iterations` rounds, and return the per-database statistics."""
+        if iterations < 1:
+            raise ValueError("iterations must be at least 1")
+
         adapters = self.connections.adapters
+        if not adapters:
+            raise RuntimeError("No databases are connected.")
         results: Dict[str, List[float]] = {name: [] for name in adapters}
 
         logger.info("Benchmarking: %s%s", query_name, " (Parallel)" if parallel else "")
 
         def run_once(name: str) -> float | None:
             adapter = adapters[name]
-            method = getattr(adapter, operation)
             try:
+                method = getattr(adapter, operation)
                 start = time.perf_counter()
                 method()
                 adapter.commit()
@@ -116,9 +135,12 @@ class DatabaseBenchmarker:
             if times
         }
 
-        self.results.setdefault(query_name, []).append(stats)
+        # Keep only the most recent measurement for a query name. Appending
+        # made repeated menu runs silently duplicate rows in reports and
+        # skew the averages across runs.
+        self.results[query_name] = [stats]
         if any(op in query_name.lower() for op in ("insert", "select", "update", "delete")):
-            self.crud_results.setdefault(query_name, []).append(stats)
+            self.crud_results[query_name] = [stats]
 
         return stats
 

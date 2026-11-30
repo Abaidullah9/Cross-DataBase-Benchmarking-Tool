@@ -30,7 +30,12 @@ class RedisAdapter(DatabaseAdapter):
             port=self._config.port,
             db=self._config.db,
             password=self._config.password,
+            socket_connect_timeout=3,
+            socket_timeout=15,
         )
+        # redis-py also connects lazily; ping so an unreachable server is
+        # reported during setup instead of in the first benchmarked operation.
+        self._client.ping()
 
     def close(self) -> None:
         if self._client is not None:
@@ -40,8 +45,8 @@ class RedisAdapter(DatabaseAdapter):
         r = self._client
         r.flushdb()
 
-        batch_size = app_config.insert_batch_size
-        orders_per_user = app_config.orders_per_user
+        batch_size = max(1, min(app_config.insert_batch_size, 1000))
+        orders_per_user = max(1, app_config.orders_per_user)
         for i in range(1, dataset_size + 1, batch_size):
             batch_end = min(i + batch_size, dataset_size + 1)
             pipe = r.pipeline()
@@ -53,18 +58,24 @@ class RedisAdapter(DatabaseAdapter):
                     "email": f"user{user_id}@example.com",
                     "age": str(user_id % 80 + 18),
                 })
-                pipe.zadd("users:name", {user_key: hash(f"User {user_id}")})
-                pipe.zadd("users:email", {user_key: hash(f"user{user_id}@example.com")})
-                pipe.zadd("users:age", {user_key: user_id % 80 + 18})
+                score = user_id % 80 + 18
+                pipe.zadd("users:name", {user_key: user_id})
+                pipe.zadd("users:email", {user_key: user_id})
+                pipe.zadd("users:age", {user_key: score})
 
+                order_keys = []
                 for j in range(1, orders_per_user + 1):
                     order_key = f"order:{user_id}:{j}"
+                    order_keys.append(order_key)
                     pipe.hset(order_key, mapping={
                         "user_id": str(user_id),
                         "amount": str((user_id * j) % 1000),
                         "product": f"Product {(user_id + j) % 10}",
                     })
                     pipe.sadd(f"products:{(user_id + j) % 10}", order_key)
+                # Keep a per-user order index so join() does not need a
+                # blocking KEYS scan for every user on every iteration.
+                pipe.sadd(f"user_orders:{user_id}", *order_keys)
 
             pipe.execute()
 
@@ -74,19 +85,32 @@ class RedisAdapter(DatabaseAdapter):
 
     def insert(self) -> None:
         timestamp = datetime.now()
-        user_id = self._client.incr("user:next_id")
-        self._client.hset(f"user:{user_id}", mapping={
+        r = self._client
+        user_id = r.incr("user:next_id")
+        user_key = f"user:{user_id}"
+        pipe = r.pipeline()
+        pipe.hset(user_key, mapping={
             "name": f"New User {timestamp}",
             "email": f"newuser{timestamp}@example.com",
             "age": "30",
             "created_at": str(timestamp),
         })
+        # Keep the manual secondary indexes in sync with the new row.
+        pipe.zadd("users:name", {user_key: user_id})
+        pipe.zadd("users:email", {user_key: user_id})
+        pipe.zadd("users:age", {user_key: 30})
+        pipe.execute()
 
     def select(self) -> None:
         r = self._client
         user_ids = r.zrangebyscore("users:age", 26, 100, start=0, num=100)
+        if not user_ids:
+            return
+        # One round-trip for the whole result set instead of 100.
+        pipe = r.pipeline(transaction=False)
         for user_id in user_ids:
-            r.hgetall(user_id)
+            pipe.hgetall(user_id)
+        pipe.execute()
 
     def update(self) -> None:
         timestamp = datetime.now()
@@ -111,11 +135,23 @@ class RedisAdapter(DatabaseAdapter):
     def join(self) -> None:
         r = self._client
         user_ids = r.zrangebyscore("users:age", 31, 100, start=0, num=100)
+        if not user_ids:
+            return
+        # Fetch the per-user order keys in one pipeline, then all order
+        # hashes in a second one. The old code issued a KEYS scan (which
+        # blocks Redis) and one round-trip per order inside the loop.
+        key_pipe = r.pipeline(transaction=False)
         for user_id in user_ids:
-            r.hgetall(user_id)
-            numeric_id = user_id.decode().split(":")[1]
-            for order_key in r.keys(f"order:{numeric_id}:*"):
-                r.hgetall(order_key)
+            key_pipe.smembers(f"user_orders:{user_id.decode().split(':')[1]}")
+        order_key_sets = key_pipe.execute()
+
+        pipe = r.pipeline(transaction=False)
+        for user_id in user_ids:
+            pipe.hgetall(user_id)
+        for order_keys in order_key_sets:
+            for order_key in order_keys:
+                pipe.hgetall(order_key)
+        pipe.execute()
 
     def aggregate(self) -> None:
         r = self._client
@@ -124,12 +160,13 @@ class RedisAdapter(DatabaseAdapter):
             order_keys = r.smembers(f"products:{product_index}")
             if not order_keys:
                 continue
+            # Pipeline the amount reads; one round-trip per order made this
+            # workload measure network latency rather than Redis.
+            pipe = r.pipeline(transaction=False)
+            for key in order_keys:
+                pipe.hget(key, "amount")
             # A stale set member (deleted order) has no amount; skip it
             # instead of crashing the whole aggregation benchmark.
-            amounts = [
-                float(amount)
-                for amount in (r.hget(key, "amount") for key in order_keys)
-                if amount is not None
-            ]
+            amounts = [float(amount) for amount in pipe.execute() if amount is not None]
             if amounts:
                 averages.append(sum(amounts) / len(amounts))

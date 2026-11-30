@@ -9,6 +9,10 @@ import psycopg2
 from ..config import PostgresConfig, app_config
 from .base import DatabaseAdapter
 
+# PostgreSQL rejects statements with more than 65535 bound parameters;
+# every seeded row below binds exactly three of them.
+_MAX_ROWS_PER_INSERT = 65535 // 3
+
 
 class PostgresAdapter(DatabaseAdapter):
     name = "postgresql"
@@ -24,6 +28,8 @@ class PostgresAdapter(DatabaseAdapter):
             user=self._config.user,
             password=self._config.password,
             dbname=self._config.database,
+            connect_timeout=5,
+            application_name="cross-db-benchmark",
         )
 
     def close(self) -> None:
@@ -62,12 +68,9 @@ class PostgresAdapter(DatabaseAdapter):
                         FOREIGN KEY (user_id) REFERENCES users(id)
                     )
                 """)
-                cursor.execute("CREATE INDEX IF NOT EXISTS idx_name ON users (name)")
-                cursor.execute("CREATE INDEX IF NOT EXISTS idx_email ON users (email)")
-                cursor.execute("CREATE INDEX IF NOT EXISTS idx_age ON users (age)")
 
-                batch_size = app_config.insert_batch_size
-                orders_per_user = app_config.orders_per_user
+                batch_size = max(1, min(app_config.insert_batch_size, 5000))
+                orders_per_user = max(1, app_config.orders_per_user)
                 for i in range(1, dataset_size + 1, batch_size):
                     batch_end = min(i + batch_size, dataset_size + 1)
 
@@ -90,31 +93,35 @@ class PostgresAdapter(DatabaseAdapter):
                         for uid in range(i, batch_end)
                         for j in range(1, orders_per_user + 1)
                     ]
-                    cursor.execute(
-                        f"INSERT INTO orders (user_id, amount, product) VALUES {','.join(order_rows)}"
-                    )
+                    # A large ORDERS_PER_USER can push one batch over the
+                    # bound-parameter limit, so insert the order rows in
+                    # safe slices instead of assuming they fit.
+                    for start in range(0, len(order_rows), _MAX_ROWS_PER_INSERT):
+                        chunk = order_rows[start:start + _MAX_ROWS_PER_INSERT]
+                        cursor.execute(
+                            f"INSERT INTO orders (user_id, amount, product) VALUES {','.join(chunk)}"
+                        )
+
+                # Build indexes after the bulk load: creating them once on a
+                # populated table is much faster than maintaining them for
+                # every inserted row.
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_name ON users (name)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_email ON users (email)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_age ON users (age)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders (user_id)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_product ON orders (product)")
 
                 self._conn.commit()
         except Exception:
             self._conn.rollback()
             raise
 
-    def ensure_updated_at_column(self) -> None:
-        """Some earlier schema versions may be missing this column."""
-        try:
-            with self._conn.cursor() as cursor:
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP")
-            self._conn.commit()
-        except Exception:
-            self._conn.rollback()
-            raise
-
     def toggle_indexes(self, enable: bool) -> None:
+        setting = "on" if enable else "off"
         with self._conn.cursor() as cursor:
-            self._conn.rollback()
-            setting = "on" if enable else "off"
             cursor.execute(f"SET enable_indexscan = {setting}")
             cursor.execute(f"SET enable_bitmapscan = {setting}")
+            cursor.execute(f"SET enable_indexonlyscan = {setting}")
         self._conn.commit()
 
     def insert(self) -> None:

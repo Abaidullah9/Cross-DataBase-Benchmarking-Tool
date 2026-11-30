@@ -23,7 +23,17 @@ class MongoAdapter(DatabaseAdapter):
         return self._client[self._config.database]
 
     def connect(self) -> None:
-        self._client = MongoClient(self._config.host, self._config.port)
+        # PyMongo connects lazily, so without a short server-selection
+        # timeout an unreachable server would only surface during the first
+        # operation (after a 30s hang). Ping here to fail fast instead.
+        self._client = MongoClient(
+            self._config.host,
+            self._config.port,
+            serverSelectionTimeoutMS=3000,
+            connectTimeoutMS=3000,
+            socketTimeoutMS=30000,
+        )
+        self._client.admin.command("ping")
 
     def close(self) -> None:
         if self._client is not None:
@@ -37,12 +47,8 @@ class MongoAdapter(DatabaseAdapter):
         users = db.users
         orders = db.orders
 
-        users.create_index([("name", pymongo.ASCENDING)])
-        users.create_index([("email", pymongo.ASCENDING)])
-        users.create_index([("age", pymongo.ASCENDING)])
-
-        batch_size = app_config.insert_batch_size
-        orders_per_user = app_config.orders_per_user
+        batch_size = max(1, min(app_config.insert_batch_size, 5000))
+        orders_per_user = max(1, app_config.orders_per_user)
         for i in range(1, dataset_size + 1, batch_size):
             batch_end = min(i + batch_size, dataset_size + 1)
 
@@ -55,7 +61,7 @@ class MongoAdapter(DatabaseAdapter):
                 }
                 for uid in range(i, batch_end)
             ]
-            result = users.insert_many(user_docs)
+            result = users.insert_many(user_docs, ordered=False)
             user_ids = result.inserted_ids
 
             order_docs = []
@@ -67,7 +73,14 @@ class MongoAdapter(DatabaseAdapter):
                         "amount": (actual_user_num * j) % 1000,
                         "product": f"Product {(actual_user_num + j) % 10}",
                     })
-            orders.insert_many(order_docs)
+            orders.insert_many(order_docs, ordered=False)
+
+        # Indexes are built once, after the data is loaded.
+        users.create_index([("name", pymongo.ASCENDING)])
+        users.create_index([("email", pymongo.ASCENDING)])
+        users.create_index([("age", pymongo.ASCENDING)])
+        orders.create_index([("user_id", pymongo.ASCENDING)])
+        orders.create_index([("product", pymongo.ASCENDING)])
 
     def insert(self) -> None:
         timestamp = datetime.now()

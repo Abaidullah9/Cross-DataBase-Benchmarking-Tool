@@ -23,7 +23,7 @@ class SqlServerAdapter(DatabaseAdapter):
         self._conn: pyodbc.Connection | None = None
 
     def connect(self) -> None:
-        self._conn = pyodbc.connect(self._config.connection_string())
+        self._conn = pyodbc.connect(self._config.connection_string(), timeout=5)
 
     def close(self) -> None:
         if self._conn is not None:
@@ -61,34 +61,50 @@ class SqlServerAdapter(DatabaseAdapter):
                         FOREIGN KEY (user_id) REFERENCES users(id)
                     )
                 """)
-                cursor.execute("""
-                    IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name='idx_orders_user_id' AND object_id = OBJECT_ID('orders'))
-                    CREATE INDEX idx_orders_user_id ON orders(user_id)
-                """)
-                cursor.execute("""
-                    IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name='idx_orders_product' AND object_id = OBJECT_ID('orders'))
-                    CREATE INDEX idx_orders_product ON orders(product)
-                """)
-                for column, index_name in (("name", "idx_name"), ("email", "idx_email"), ("age", "idx_age")):
-                    cursor.execute(f"""
-                        IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name='{index_name}' AND object_id = OBJECT_ID('users'))
-                        CREATE INDEX {index_name} ON users({column})
-                    """)
 
-                batch_size = 100  # SQL Server row-value limits require small batches
+                # The previous implementation sent one INSERT per row, which
+                # made seeding tens of thousands of rows needlessly slow.
+                # executemany (plus pyodbc's fast path when available) keeps
+                # initialization fast enough for interactive use.
+                try:
+                    cursor.fast_executemany = True
+                except Exception:
+                    logger.debug("pyodbc fast_executemany is unavailable")
+
+                batch_size = max(1, min(app_config.insert_batch_size, 1000))
+                orders_per_user = max(1, app_config.orders_per_user)
                 for i in range(1, dataset_size + 1, batch_size):
                     batch_end = min(i + batch_size, dataset_size + 1)
-                    for user_id in range(i, batch_end):
-                        cursor.execute(
-                            "INSERT INTO users (name, email, age) VALUES (?, ?, ?)",
-                            (f"User {user_id}", f"user{user_id}@example.com", user_id % 80 + 18),
-                        )
-                        for j in range(1, app_config.orders_per_user + 1):
-                            cursor.execute(
-                                "INSERT INTO orders (user_id, amount, product) VALUES (?, ?, ?)",
-                                (user_id, (user_id * j) % 1000, f"Product {(user_id + j) % 10}"),
-                            )
+
+                    users_batch = [
+                        (f"User {uid}", f"user{uid}@example.com", uid % 80 + 18)
+                        for uid in range(i, batch_end)
+                    ]
+                    cursor.executemany(
+                        "INSERT INTO users (name, email, age) VALUES (?, ?, ?)",
+                        users_batch,
+                    )
+
+                    # The table is recreated above, so IDENTITY values are
+                    # 1..dataset_size and match the seeded user ids.
+                    orders_batch = [
+                        (uid, (uid * j) % 1000, f"Product {(uid + j) % 10}")
+                        for uid in range(i, batch_end)
+                        for j in range(1, orders_per_user + 1)
+                    ]
+                    cursor.executemany(
+                        "INSERT INTO orders (user_id, amount, product) VALUES (?, ?, ?)",
+                        orders_batch,
+                    )
                     self._conn.commit()
+
+                # Build the indexes after the bulk load so seeding does not
+                # pay index-maintenance cost for every inserted row.
+                cursor.execute("CREATE INDEX idx_orders_user_id ON orders(user_id)")
+                cursor.execute("CREATE INDEX idx_orders_product ON orders(product)")
+                for column, index_name in (("name", "idx_name"), ("email", "idx_email"), ("age", "idx_age")):
+                    cursor.execute(f"CREATE INDEX {index_name} ON users({column})")
+                self._conn.commit()
         except Exception:
             self._conn.rollback()
             raise
