@@ -2,7 +2,8 @@
 
 **Update this file at the end of every work session.** An incoming agent should
 be able to read §1–§3 and start in under five minutes. Everything below was
-verified against the repository at commit `7031b5f` (branch `main`).
+verified against the repository at commit `7031b5f` (branch `main`); the last
+commit on top of it adds only documentation.
 
 - Repository: `Cross-DataBase-Benchmarking-Tool`
 - Remote: `origin` → `git@github.com:Abaidullah9/Cross-DataBase-Benchmarking-Tool.git`
@@ -39,7 +40,7 @@ run against live databases was not performed in the audit environment.
 | Env-driven config with tolerant int parsing | Done | `config.py::_int_env` |
 | Docker Compose for all four engines | Done | `docker-compose.yml` |
 | User docs (README, CONTRIBUTING) | Done | updated with dashboard section and CSV columns |
-| AI handoff docs | Done (this change set) | this file and the six siblings |
+| AI handoff docs | Done | `AGENTS.md`, `CONTEXT.md`, `PROBLEM.md`, `DESIGN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `TESTING.md` + `CLAUDE.md`/`.cursorrules` pointers (commit `dc81816`) |
 
 ## 3. In progress / open work
 
@@ -65,6 +66,7 @@ below are known gaps, not started changes.
 
 | Commit | Summary |
 |---|---|
+| `dc81816` | Documentation suite (AGENTS/CONTEXT/PROBLEM/DESIGN/ARCHITECTURE/DECISIONS/TESTING + CLAUDE.md/.cursorrules), README documentation section, CONTRIBUTING pointer. Docs only, no code changes |
 | `7031b5f` | README CSV sample aligned with the summary-column export (ADR-018) |
 | `27b481d` | Added the local web dashboard (`web/`, `webapp.py`, CLI `--serve`), hardened adapters (timeouts, pings, batching, indexes, pipelines), fixed report empty/partial-run handling, CSV summary rows, env parsing; docs updated |
 | `9e2020a` | Skip unreachable databases instead of aborting; make repeated runs reproducible (results replaced, not appended) |
