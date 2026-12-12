@@ -1,0 +1,15 @@
+# Cursor rules entry point.
+#
+# The authoritative agent instructions for this repository are in AGENTS.md.
+# Read AGENTS.md first, then CONTEXT.md, PROBLEM.md, DESIGN.md, ARCHITECTURE.md,
+# DECISIONS.md and TESTING.md before modifying any code (see AGENTS.md §1).
+#
+# Summary of non-negotiable rules (full text in AGENTS.md §3):
+# - Database-specific code only in src/db_benchmark/adapters/.
+# - Never commit .env, credentials, __pycache__/, or benchmark_reports/.
+# - Keep webapp.py JSON payloads and web/app.js in sync (DESIGN.md §4).
+# - web/ stays dependency-free: no npm, no CDN, no frameworks.
+# - No print() outside cli.py; use logging.getLogger(__name__).
+# - Results keep only the latest measurement per workload (results[name] = [stats]).
+# - Verify with: python -m compileall -q main.py src ; node --check web/app.js
+# - Update AGENTS-adjacent docs (CONTEXT.md, TESTING.md) in the same commit.

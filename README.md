@@ -30,6 +30,7 @@ Built for anyone who wants a repeatable, apples-to-apples answer to
 - [Sample output](#sample-output)
 - [Extending the tool](#extending-the-tool)
 - [Troubleshooting](#troubleshooting)
+- [Documentation for contributors and AI agents](#documentation-for-contributors-and-ai-agents)
 - [Contributing](#contributing)
 - [Roadmap ideas](#roadmap-ideas)
 - [License](#license)
@@ -107,6 +108,15 @@ Cross-DataBase-Benchmarking-Tool/
 ├── LICENSE
 ├── README.md
 ├── CONTRIBUTING.md
+├── AGENTS.md                       # Entry instructions for AI agents (read first)
+├── CONTEXT.md                      # Live handoff state: done / open / next steps
+├── PROBLEM.md                      # Goals, scope, acceptance criteria
+├── DESIGN.md                       # Data model, HTTP API contract, UX flows
+├── ARCHITECTURE.md                 # Layers, file map, env vars, commands
+├── DECISIONS.md                    # Architecture decision records (ADRs)
+├── TESTING.md                      # How to verify changes + current test status
+├── CLAUDE.md                       # Points to AGENTS.md
+├── .cursorrules                    # Points to AGENTS.md
 ├── web/                            # Dashboard frontend (HTML/CSS/JS, no build)
 │   ├── index.html
 │   ├── styles.css
@@ -219,7 +229,9 @@ git-ignored so you never accidentally commit secrets.
 cp .env.example .env
 ```
 
-Then edit `.env`:
+Then edit `.env`. The values below are the throwaway credentials from
+`docker-compose.yml` — replace them with your own before pointing the tool at
+anything you care about:
 
 ```ini
 # --- SQL Server ---
@@ -543,6 +555,24 @@ generators all iterate over whatever adapters are registered. See
 | Charts look empty / report says "No benchmark results" | You ran `--report` without running any benchmarks first (or in a separate process) — combine benchmark flags and `--report` in the same command. |
 | Re-running `--init` wipes the benchmark tables | Expected: initialization drops and recreates `users`/`orders` so every run starts from the same dataset. |
 
+## Documentation for contributors and AI agents
+
+The repository carries a small documentation suite so a new contributor — human
+or AI — can pick up the project without reverse-engineering it:
+
+| File | Read it for |
+|---|---|
+| [AGENTS.md](AGENTS.md) | **Start here.** Mandatory reading order, coding conventions, strict rules, workflow, and the definition of done |
+| [CONTEXT.md](CONTEXT.md) | Current state: what is finished, known bugs/risks, recent commits, prioritized next steps |
+| [PROBLEM.md](PROBLEM.md) | Why the tool exists, goals, in/out of scope, acceptance criteria, edge cases |
+| [DESIGN.md](DESIGN.md) | Dataset schema per engine, operation semantics, dashboard HTTP API contract, `WebState` locking rules |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Layer diagram, file map, runtime data flow, dependencies, every environment variable, all commands |
+| [DECISIONS.md](DECISIONS.md) | Architecture decision records — what was chosen and what was deliberately rejected |
+| [TESTING.md](TESTING.md) | Verification commands, manual checklists, and the current pass/fail status |
+
+[CLAUDE.md](CLAUDE.md) and [.cursorrules](.cursorrules) both point at
+`AGENTS.md`, so any agent tool lands in the same place.
+
 ## Contributing
 
 Contributions are welcome — bug reports, documentation fixes, and new
@@ -555,7 +585,8 @@ database adapters especially. The short version:
 5. Open a pull request and describe how you tested it.
 
 Full details, code style, and the adapter checklist are in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md). Automated agents should start with
+[AGENTS.md](AGENTS.md).
 
 ## Roadmap ideas
 

@@ -4,6 +4,10 @@ Thanks for taking the time to improve the DB Benchmark Tool. This guide
 covers the development setup, the code conventions, and the one part of
 the codebase most changes touch: adding a database adapter.
 
+This file is the short version for humans; the full rule set (including the
+mandatory reading order) lives in [AGENTS.md](AGENTS.md). Read it first if you
+are new, and check [TESTING.md](TESTING.md) before opening a pull request.
+
 ## Ways to contribute
 
 - **Report a bug** — open an issue with the command you ran, the output,
@@ -126,8 +130,9 @@ Then check that:
    work and fetch/discard the results the other adapters do. Do not add
    query caching or warm-up logic to one adapter only.
 
-6. **Add rows to the README** — requirements, configuration, project
-   layout, and troubleshooting.
+6. **Add rows to the README and docs** — requirements, configuration, project
+   layout, and troubleshooting in `README.md`, plus `ARCHITECTURE.md` §2/§5,
+   the data model in `DESIGN.md` §1, and a note in `CONTEXT.md`.
 
 ## Commit and pull request guidelines
 
